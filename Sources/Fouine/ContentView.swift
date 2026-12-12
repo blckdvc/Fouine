@@ -101,8 +101,13 @@ struct ContentView: View {
             }
             Spacer()
             Button("Ouvrir les Réglages") { model.openPrivacySettings() }
-            Button("Indexer quand même") { model.startIndexing() }
-                .help("Indexe ce qui est accessible ; macOS demandera l'accès dossier par dossier.")
+            if model.mode == .live {
+                Button("Continuer sans l'accès") { model.startIndexing() }
+                    .help("Cherche dans ce qui est accessible ; macOS demandera l'accès dossier par dossier.")
+            } else {
+                Button("Indexer quand même") { model.startIndexing() }
+                    .help("Indexe ce qui est accessible ; macOS demandera l'accès dossier par dossier.")
+            }
         }
         .padding(12)
         .background(.yellow.opacity(0.18))
@@ -115,6 +120,10 @@ struct ContentView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     brand
+                    group("Mode") {
+                        radios($model.mode)
+                            .help("Sans index, rien n'est indexé ni surveillé en arrière-plan : chaque recherche parcourt le disque, ce qui est plus lent. Lancez-la avec Retour ; choisir un dossier ou un volume l'accélère.")
+                    }
                     group("Emplacement") {
                         Menu {
                             Button("Tous les volumes") { model.setScope(nil) }
@@ -253,10 +262,12 @@ struct ContentView: View {
             HStack(spacing: 6) {
                 indexStatus
                 Spacer(minLength: 0)
-                Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.borderless)
-                    .help("Rafraîchir l'index (dossiers modifiés seulement)")
-                    .disabled(!model.indexIsReady)
+                if model.mode == .indexed {
+                    Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(.borderless)
+                        .help("Rafraîchir l'index (dossiers modifiés seulement)")
+                        .disabled(!model.indexIsReady)
+                }
             }
         }
         .font(.system(size: 10 * model.zoom))
@@ -280,6 +291,8 @@ struct ContentView: View {
             Text(L("%@ éléments indexés · %@", count.formatted(), model.indexSize))
         case .failed(let message):
             Text(L("Erreur d'index : %@", message)).foregroundStyle(.red)
+        case .off:
+            Text("Sans index — recherche directe sur le disque")
         }
     }
 
@@ -296,7 +309,7 @@ struct ContentView: View {
                 .onSubmit { model.submit() }
             if model.searching { ProgressView().controlSize(.small) }
             if model.canCancel {
-                Button("Arrêter") { model.cancelContentSearch() }
+                Button("Arrêter") { model.cancelSearch() }
             } else if !model.query.isEmpty {
                 Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.borderless)
@@ -332,12 +345,20 @@ struct ContentView: View {
         )
         .overlay {
             if model.results.isEmpty, !model.searching {
-                Text(model.query.isEmpty ? L("Tapez pour chercher sur tout le disque") : L("Aucun résultat"))
+                Text(placeholder)
                     .foregroundStyle(.tertiary)
                     .font(.title3)
                     .allowsHitTesting(false)
             }
         }
+    }
+
+    private var placeholder: String {
+        if model.query.isEmpty {
+            return model.mode == .live ? L("Tapez puis appuyez sur Retour pour parcourir le disque")
+                                       : L("Tapez pour chercher sur tout le disque")
+        }
+        return model.awaitingSubmit ? L("Appuyez sur Retour pour lancer la recherche") : L("Aucun résultat")
     }
 
     // MARK: Chemin de la sélection

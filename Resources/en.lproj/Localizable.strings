@@ -123,3 +123,24 @@
 "Agrandir" = "Zoom In";
 "Réduire" = "Zoom Out";
 "Taille réelle" = "Actual Size";
+
+/* Recherche sans index */
+"Mode" = "Mode";
+"Avec index (instantané)" = "Indexed (instant)";
+"Sans index (parcours direct)" = "No index (live scan)";
+"Sans index, rien n'est indexé ni surveillé en arrière-plan : chaque recherche parcourt le disque, ce qui est plus lent. Lancez-la avec Retour ; choisir un dossier ou un volume l'accélère." = "Without an index, nothing is indexed or watched in the background: every search walks the disk, which is slower. Start it with Return; picking a folder or volume makes it faster.";
+"Appuyez sur Retour pour lancer la recherche" = "Press Return to search";
+"Tapez puis appuyez sur Retour pour parcourir le disque" = "Type, then press Return to scan the disk";
+"Parcours du disque…" = "Scanning the disk…";
+"%@ trouvés — %@ dossiers parcourus…" = "%1$@ found — %2$@ folders scanned…";
+"%@ trouvés — %@ dossiers fouillés…" = "%1$@ found — %2$@ folders searched…";
+"%@ en %@ s (sans index)" = "%1$@ in %2$@ s (no index)";
+"Expression régulière invalide" = "Invalid regular expression";
+"Sans index — recherche directe sur le disque" = "No index — searching the disk directly";
+"Continuer sans l'accès" = "Continue Without Access";
+"Cherche dans ce qui est accessible ; macOS demandera l'accès dossier par dossier." = "Searches what is reachable; macOS will ask for access folder by folder.";
+"Supprimer l'index…" = "Delete Index…";
+"Supprimer l'index ?" = "Delete the index?";
+"L'index (%@) est effacé du disque. Repasser en recherche avec index le reconstruira entièrement." = "The index (%@) is erased from disk. Switching back to indexed search will rebuild it from scratch.";
+"Supprimer" = "Delete";
+"Annuler" = "Cancel";

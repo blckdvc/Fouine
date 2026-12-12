@@ -3,6 +3,9 @@ import SwiftUI
 
 @MainActor
 final class SearchModel: ObservableObject {
+    /// Avec index, ou parcours direct du disque à chaque recherche (rien n'est indexé).
+    @Published var mode = SearchMode.saved { didSet { modeChanged(oldValue) } }
+
     // Critères
     @Published var query = "" { didSet { optionsChanged() } }
     @Published var target = SearchTarget.name { didSet { targetChanged() } }
@@ -102,6 +105,7 @@ final class SearchModel: ObservableObject {
                 }
             }
         }
+        if mode == .live { indexState = .off }
         if SearchModel.hasFullDiskAccess {
             startIndexing()
         } else {
@@ -111,6 +115,42 @@ final class SearchModel: ObservableObject {
                     if SearchModel.hasFullDiskAccess { self?.startIndexing() }
                 }
             }
+        }
+    }
+
+    // MARK: Mode de recherche
+
+    private func modeChanged(_ old: SearchMode) {
+        guard mode != old else { return }
+        mode.save()
+        cancelSearch()
+        generation += 1
+        highlightTokens = []
+        present([])
+        if mode == .live {
+            service.stop()
+            searchInfo = query.isEmpty ? "" : L("Appuyez sur Retour pour lancer la recherche")
+        } else {
+            searchInfo = ""
+            indexState = .waiting
+            if !needsFullDiskAccess { service.start() }
+            optionsChanged()
+        }
+    }
+
+    /// Efface l'index du disque (recherche sans index uniquement).
+    func deleteIndex() {
+        guard mode == .live else { return }
+        refreshIndexSize()
+        let alert = NSAlert()
+        alert.messageText = L("Supprimer l'index ?")
+        alert.informativeText = L("L'index (%@) est effacé du disque. Repasser en recherche avec index le reconstruira entièrement.", indexSize)
+        alert.addButton(withTitle: L("Supprimer"))
+        alert.addButton(withTitle: L("Annuler"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        engine = nil
+        service.deleteIndex { [weak self] in
+            MainActor.assumeIsolated { self?.refreshIndexSize() }
         }
     }
 
@@ -129,11 +169,12 @@ final class SearchModel: ObservableObject {
         }
     }
 
+    /// Accès accordé (ou ignoré) : l'indexation démarre, sauf en recherche sans index.
     func startIndexing() {
         accessTimer?.invalidate()
         accessTimer = nil
         needsFullDiskAccess = false
-        service.start()
+        if mode == .indexed { service.start() }
     }
 
     /// Place occupée sur disque par l'index (base et journal).
@@ -200,8 +241,13 @@ final class SearchModel: ObservableObject {
         return engine
     }
 
-    /// Les noms se cherchent à la frappe ; les contenus attendent la touche Retour.
+    /// Les noms se cherchent à la frappe ; les contenus, et tout ce qui se fait sans index,
+    /// attendent la touche Retour (chaque frappe relancerait un parcours du disque).
     private func optionsChanged() {
+        if mode == .live {
+            if !canCancel { searchInfo = query.isEmpty ? "" : L("Appuyez sur Retour pour lancer la recherche") }
+            return
+        }
         guard target == .name else { return }
         debounce?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.runNameSearch() }
@@ -210,8 +256,13 @@ final class SearchModel: ObservableObject {
     }
 
     private func targetChanged() {
-        cancelContentSearch()
-        if target == .name {
+        cancelSearch()
+        if mode == .live {
+            generation += 1
+            highlightTokens = []
+            present([])
+            searchInfo = query.isEmpty ? "" : L("Appuyez sur Retour pour lancer la recherche")
+        } else if target == .name {
             optionsChanged()
         } else {
             generation += 1
@@ -223,7 +274,50 @@ final class SearchModel: ObservableObject {
 
     func submit() {
         debounce?.cancel()
-        if target == .name { runNameSearch() } else { runContentSearch() }
+        if mode == .live { runLiveSearch() } else if target == .name { runNameSearch() } else { runContentSearch() }
+    }
+
+    /// Parcours direct du périmètre : résultats affichés au fur et à mesure, interruptible.
+    private func runLiveSearch() {
+        cancelSearch()
+        generation += 1
+        let gen = generation
+        let o = options
+        highlightTokens = []
+        present([])
+        let token = CancelToken()
+        guard let live = LiveSearch(options: o, includeTechnical: includeTechnical, token: token) else {
+            searchInfo = o.tokens.isEmpty ? "" : L("Expression régulière invalide")
+            return
+        }
+        contentToken = token
+        searching = true
+        searchInfo = L("Parcours du disque…")
+        let started = Date()
+        let label = o.target == .name ? L("%@ trouvés — %@ dossiers parcourus…")
+                                       : L("%@ trouvés — %@ dossiers fouillés…")
+        live.start(onProgress: { [weak self] hits, dirs in
+            MainActor.assumeIsolated {
+                guard let self, gen == self.generation else { return }
+                if !hits.isEmpty {
+                    if o.target == .name, !o.op.isPattern { self.highlightTokens = o.tokens }
+                    self.present(self.unsorted + hits)
+                }
+                self.searchInfo = String(format: label, locale: .current,
+                                         self.unsorted.count.formatted(), dirs.formatted())
+            }
+        }, onDone: { [weak self] capped in
+            MainActor.assumeIsolated {
+                guard let self, gen == self.generation else { return }
+                self.searching = false
+                self.contentToken = nil
+                let n = self.unsorted.count
+                let seconds = Date().timeIntervalSince(started).formatted(.number.precision(.fractionLength(1)))
+                self.searchInfo = capped
+                    ? L("Arrêt à %@ résultats — affinez la recherche", n.formatted())
+                    : L("%@ en %@ s (sans index)", resultLabel(n), seconds)
+            }
+        })
     }
 
     private func runNameSearch() {
@@ -252,7 +346,7 @@ final class SearchModel: ObservableObject {
     }
 
     private func runContentSearch() {
-        cancelContentSearch()
+        cancelSearch()
         generation += 1
         let gen = generation
         let o = options
@@ -286,7 +380,8 @@ final class SearchModel: ObservableObject {
         })
     }
 
-    func cancelContentSearch() {
+    /// Interrompt une recherche dans les contenus ou sans index.
+    func cancelSearch() {
         guard let token = contentToken else { return }
         token.cancel()
         contentToken = nil
@@ -296,6 +391,12 @@ final class SearchModel: ObservableObject {
     }
 
     var canCancel: Bool { contentToken != nil }
+
+    /// Une requête est saisie mais attend la touche Retour.
+    var awaitingSubmit: Bool {
+        !searching && (searchInfo == L("Appuyez sur Retour pour lancer la recherche")
+            || searchInfo == L("Appuyez sur Retour pour chercher dans les contenus"))
+    }
 
     // MARK: Tri
 
@@ -400,7 +501,7 @@ final class SearchModel: ObservableObject {
     /// Captures d'écran du README : les arguments de lancement règlent la recherche à montrer,
     /// sans clic. `-demoScope` limite la recherche au dossier créé par `outils/demo.sh`, les
     /// autres reprennent le nom des cas : `-demoTarget content`, `-demoKind folders`,
-    /// `-demoOperator regex`, `-demoType documents`, `-demoDate year`, `-demoSize mb1`,
+    /// `-demoOperator regex`, `-demoMode live`, `-demoType documents`, `-demoDate year`, `-demoSize mb1`,
     /// puis `-demoQuery <texte>` lance la recherche.
     private func applyDemoArguments() {
         let d = UserDefaults.standard
@@ -412,6 +513,7 @@ final class SearchModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             guard let self else { return }
             if let scope = d.string(forKey: "demoScope") { self.setScope(scope) }
+            if let v = pick("demoMode", SearchMode.self) { self.mode = v }
             if let v = pick("demoTarget", SearchTarget.self) { self.target = v }
             if let v = pick("demoKind", SearchKind.self) { self.kind = v }
             if let v = pick("demoOperator", SearchOperator.self) { self.op = v }
