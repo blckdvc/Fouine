@@ -229,6 +229,11 @@ struct ContentView: View {
             if !model.searchInfo.isEmpty {
                 Text(model.searchInfo).fixedSize(horizontal: false, vertical: true)
             }
+            if !model.refreshNote.isEmpty {
+                Text(model.refreshNote)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 6) {
                 indexStatus
                 Spacer(minLength: 0)
@@ -236,7 +241,7 @@ struct ContentView: View {
                     Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }
                         .buttonStyle(.borderless)
                         .help("Rafraîchir l'index (dossiers modifiés seulement)")
-                        .disabled(!isReady)
+                        .disabled(!model.indexIsReady)
                 }
             }
         }
@@ -244,11 +249,6 @@ struct ContentView: View {
         .foregroundStyle(.secondary)
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var isReady: Bool {
-        if case .ready = model.indexState { return true }
-        return false
     }
 
     @ViewBuilder
