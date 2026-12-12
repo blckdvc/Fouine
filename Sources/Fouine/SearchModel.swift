@@ -57,6 +57,8 @@ final class SearchModel: ObservableObject {
     func resetZoom() { zoom = 1 }
     @Published private(set) var indexSize = ""
     @Published private(set) var volumes: [Volume] = []
+    /// Disques externes, avec ceux qui sont tenus hors de l'index (Time Machine, choix de l'utilisateur).
+    @Published private(set) var exclusionVolumes: [VolumeExclusion.Volume] = []
 
     struct Volume: Identifiable {
         let name: String
@@ -91,11 +93,16 @@ final class SearchModel: ObservableObject {
             MainActor.assumeIsolated { self?.refreshed(seconds: seconds, changed: changed) }
         }
         refreshVolumes()
+        loadExclusionVolumes()
         applyDemoArguments()
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshVolumes() }
+                MainActor.assumeIsolated {
+                    self?.refreshVolumes()
+                    self?.loadExclusionVolumes()
+                    self?.service.volumesChanged()
+                }
             }
         }
         if mode == .live { indexState = .off }
@@ -459,6 +466,35 @@ final class SearchModel: ObservableObject {
             let path = norm(url.path)
             return Volume(name: values.volumeName ?? url.lastPathComponent, path: path == "/" ? nil : path)
         }
+    }
+
+    /// Volumes proposés comme emplacement : ceux qui sont exclus de l'index n'y ont rien à trouver.
+    var searchableVolumes: [Volume] {
+        let excluded = Set(exclusionVolumes.filter(\.excluded).compactMap(\.path))
+        return volumes.filter { volume in volume.path.map { !excluded.contains($0) } ?? true }
+    }
+
+    // MARK: Disques exclus
+
+    /// Relevé hors du fil principal : il interroge `tmutil`.
+    private func loadExclusionVolumes() {
+        DispatchQueue.global(qos: .utility).async {
+            let list = VolumeExclusion.inventory()
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.exclusionVolumes = list }
+            }
+        }
+    }
+
+    func setVolumeExcluded(_ volume: VolumeExclusion.Volume, _ on: Bool) {
+        VolumeExclusion.setExcluded(volume, on)
+        loadExclusionVolumes()
+        service.volumesChanged()
+    }
+
+    var excludedVolumesLabel: String {
+        let names = exclusionVolumes.filter(\.excluded).map(\.name)
+        return names.isEmpty ? L("Aucun") : names.joined(separator: ", ")
     }
 
     /// `path == nil` avec `bootOnly` désigne le volume de démarrage ; sans, tout le disque.

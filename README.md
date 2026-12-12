@@ -146,8 +146,9 @@ RAID:
 The index lives in `~/Library/Application Support/Fouine/index.sqlite`: an SQLite database with
 an FTS5 trigram index over the names.
 
-Not indexed: `/System/Volumes` (a duplicate of the data volume), `/dev`, Time Machine snapshots
-and network volumes. Unless **Caches and technical folders** is ticked, the system's temporary
+Not indexed: `/System/Volumes` (a duplicate of the data volume), `/dev`, Time Machine snapshots,
+Time Machine backup drives (recognized on their own) and network volumes. Any other drive can be kept
+out under **Drives kept out of the index** in the sidebar: what was already indexed from it is removed. Unless **Caches and technical folders** is ticked, the system's temporary
 folders (`/private/tmp`, `/private/var/folders`) are left out too.
 
 ## Searching without an index
@@ -160,8 +161,8 @@ like `find`. It is slower, but nothing is stored and nothing runs between search
 - Results appear as they are found, with a running count of folders scanned; **Stop** ends the walk
 - The same criteria and filters apply, for names and for contents
 - Pick a folder or a single volume under **Location** to make it much faster
-- Time Machine backup drives, snapshots and network volumes are skipped (unless you pick a folder
-  on one of them as the location)
+- Time Machine backup drives, drives you excluded, snapshots and network volumes are skipped
+  (unless you pick a folder on one of them as the location)
 - **Fouine › Delete Index…** frees the space the index took; switching back to **Indexed** rebuilds it
 
 ## Results
@@ -251,6 +252,22 @@ It sets the version, builds, zips the app, signs the archive with the Sparkle ke
 keychain, writes `appcast.xml`, tags, pushes and creates the GitHub release. Installed copies then
 find the new version by themselves. The private key never leaves the keychain: without it, no
 update can be published for the copies already out there.
+
+### Automatic releases
+
+`.github/workflows/release.yml` does the same on a GitHub macOS runner after every merge to `main`
+that touches the app (`Sources/`, `Resources/`, `Package.*`, `build.sh`), bumping the patch number
+of the latest tag. It can also be started by hand from the Actions tab, with an optional version.
+It needs three repository secrets, and skips the release with a warning while they are missing:
+
+| Secret | What it holds |
+| --- | --- |
+| `SIGNING_CERT_P12` | base64 of the code-signing certificate and its private key, exported as `.p12` |
+| `SIGNING_CERT_PASSWORD` | the password chosen for that `.p12` |
+| `SPARKLE_ED_PRIVATE_KEY` | the Sparkle EdDSA private key, from `generate_keys -x` |
+
+Use the same certificate as for local builds: macOS ties Full Disk Access to it, so a different
+one would make users grant access again after the update.
 
 ## Known limits
 

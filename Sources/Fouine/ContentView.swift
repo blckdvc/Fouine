@@ -128,7 +128,7 @@ struct ContentView: View {
                         Menu {
                             Button("Tous les volumes") { model.setScope(nil) }
                             Divider()
-                            ForEach(model.volumes) { volume in
+                            ForEach(model.searchableVolumes) { volume in
                                 Button {
                                     model.setScope(volume.path, bootOnly: volume.path == nil)
                                 } label: {
@@ -166,6 +166,9 @@ struct ContentView: View {
                         Toggle("Caches et dossiers techniques", isOn: $model.includeTechnical)
                             .help("Indexe aussi le contenu des caches, de node_modules, de .git et des dossiers de compilation. L'index est reconstruit, il grossit et l'app travaille davantage en arrière-plan.")
                     }
+                    group("Disques exclus de l'index") {
+                        excludedVolumesMenu
+                    }
                     group("Affichage") {
                         Toggle("Dossiers en premier", isOn: $model.foldersFirst)
                     }
@@ -178,6 +181,28 @@ struct ContentView: View {
         }
         .font(.system(size: 13 * model.zoom))
         .background(.background.secondary)
+    }
+
+    /// Disques tenus hors de l'index : les sauvegardes Time Machine d'office, les autres au choix.
+    private var excludedVolumesMenu: some View {
+        Menu {
+            if model.exclusionVolumes.isEmpty {
+                Text("Aucun disque externe branché")
+            }
+            ForEach(model.exclusionVolumes) { volume in
+                if volume.timeMachine {
+                    Toggle(L("%@ (Time Machine, toujours exclu)", volume.name), isOn: .constant(true))
+                        .disabled(true)
+                } else {
+                    Toggle(volume.path == nil ? L("%@ (débranché)", volume.name) : volume.name,
+                           isOn: Binding(get: { volume.chosen },
+                                         set: { model.setVolumeExcluded(volume, $0) }))
+                }
+            }
+        } label: {
+            Text(model.excludedVolumesLabel).lineLimit(1)
+        }
+        .help("Cochez un disque pour ne pas l'indexer : son contenu est retiré de l'index. Les disques de sauvegarde Time Machine ne sont jamais indexés.")
     }
 
     /// Logo et nom en tête du panneau ; un clic ouvre « À propos ».

@@ -68,7 +68,8 @@ final class LiveSearch {
     private let extensions: [String]
     private let since: Int64?
     private let minBytes: Int64?
-    private let excluded: Set<String>
+    /// Écrit une seule fois au départ, avant le premier dossier lu.
+    private var excluded: Set<String>
 
     private var queues: [dev_t: OperationQueue] = [:]
     private var volumeChecks: [dev_t: Bool] = [:]
@@ -136,6 +137,12 @@ final class LiveSearch {
     func start(onProgress: @escaping ([FileHit], Int) -> Void, onDone: @escaping (Bool) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             let root = self.o.scope ?? "/"
+            // Disques Time Machine et disques exclus par l'utilisateur (inventaire via tmutil,
+            // donc hors du fil principal), sauf celui où se trouve le dossier choisi.
+            for path in VolumeExclusion.paths(from: VolumeExclusion.inventory()).skip
+            where root != path && !root.hasPrefix(path + "/") {
+                self.excluded.insert(path)
+            }
             var st = stat()
             if lstat(root, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR {
                 self.enqueue(path: root, dev: st.st_dev)
@@ -187,7 +194,7 @@ final class LiveSearch {
     }
 
     /// Faut-il entrer dans le volume monté en `path` ? Non pour les volumes réseau
-    /// (comme l'index) et pour les disques de sauvegarde Time Machine.
+    /// (comme l'index) et pour les disques de sauvegarde Time Machine que `tmutil` n'a pas signalés.
     private func shouldEnterVolume(_ path: String, dev: dev_t) -> Bool {
         lock.lock()
         if let known = volumeChecks[dev] {
@@ -197,23 +204,11 @@ final class LiveSearch {
         lock.unlock()
         var fs = statfs()
         let local = statfs(path, &fs) == 0 && (fs.f_flags & UInt32(MNT_LOCAL)) != 0
-        let enter = local && !LiveSearch.isTimeMachineVolume(path)
+        let enter = local && !VolumeExclusion.looksLikeTimeMachine(path)
         lock.lock()
         volumeChecks[dev] = enter
         lock.unlock()
         return enter
-    }
-
-    /// Disque de sauvegarde Time Machine : ancien format (Backups.backupdb) ou APFS
-    /// (sauvegardes nommées « 2026-12-12-091500.backup », « .previous », « .inprogress »).
-    static func isTimeMachineVolume(_ root: String) -> Bool {
-        let fm = FileManager.default
-        if fm.fileExists(atPath: root + "/Backups.backupdb") { return true }
-        guard let names = try? fm.contentsOfDirectory(atPath: root) else { return false }
-        return names.contains { name in
-            name.range(of: #"^\d{4}-\d{2}-\d{2}-\d{6}\.(backup|previous|inprogress)$"#,
-                       options: .regularExpression) != nil
-        }
     }
 
     private func passes(name: String, isDir: Bool, size: Int64, mtime: Int64) -> Bool {
