@@ -146,8 +146,9 @@ RAID:
 The index lives in `~/Library/Application Support/Fouine/index.sqlite`: an SQLite database with
 an FTS5 trigram index over the names.
 
-Not indexed: `/System/Volumes` (a duplicate of the data volume), `/dev`, Time Machine snapshots
-and network volumes. Unless **Caches and technical folders** is ticked, the system's temporary
+Not indexed: `/System/Volumes` (a duplicate of the data volume), `/dev`, Time Machine snapshots,
+Time Machine backup drives (recognized on their own) and network volumes. Any other drive can be kept
+out under **Drives kept out of the index** in the sidebar: what was already indexed from it is removed. Unless **Caches and technical folders** is ticked, the system's temporary
 folders (`/private/tmp`, `/private/var/folders`) are left out too.
 
 ## Results

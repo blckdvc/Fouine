@@ -205,6 +205,37 @@ final class IndexStore {
         }
     }
 
+    /// Volumes déjà indexés qui portent une sauvegarde Time Machine (« /Volumes/Nom »),
+    /// même débranchés : leur trace reste dans la base.
+    func indexedTimeMachineVolumes() -> [String] {
+        let sql = """
+            SELECT path FROM dirs WHERE path >= '/Volumes/' AND path < '/Volumes0'
+              AND (path GLOB '/Volumes/*/Backups.backupdb/'
+                   OR path GLOB '/Volumes/*/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].*/')
+            """
+        guard let stmt = try? db.prepare(sql) else { return [] }
+        var out = Set<String>()
+        while stmt.step() {
+            // « /Volumes/Nom/Dossier/ » : le dossier doit être à la racine du volume.
+            let parts = stmt.string(0).split(separator: "/", omittingEmptySubsequences: true)
+            guard parts.count == 3 else { continue }
+            let name = String(parts[2])
+            guard name == "Backups.backupdb" || VolumeExclusion.isBackupFolderName(name) else { continue }
+            out.insert("/Volumes/" + parts[1])
+        }
+        return Array(out)
+    }
+
+    /// Nombre d'entrées indexées sous le dossier `path` (sans barre finale).
+    func countTree(_ path: String) -> Int {
+        guard let stmt = try? db.prepare(
+            "SELECT count(*) FROM files WHERE dir_id IN (SELECT id FROM dirs WHERE path >= ? AND path < ?)")
+        else { return 0 }
+        stmt.bind(1, path + "/")
+        stmt.bind(2, path + "0")
+        return stmt.step() ? Int(stmt.int(0)) : 0
+    }
+
     // MARK: Rafraîchissement différentiel
 
     /// Tous les dossiers connus, avec la date enregistrée lors de leur dernière lecture.

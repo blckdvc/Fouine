@@ -162,7 +162,7 @@ final class FastScanner {
                 let name = norm(rawName)
                 if type == FastScanner.typeDirectory {
                     let childPath = prefix + rawName
-                    if excluded.contains(childPath) { continue }
+                    if excluded.contains(childPath) || excluded.contains(norm(childPath)) { continue }
                     if entryDev != dev, !isLocal(childPath, dev: entryDev) { continue }
                     if !includeTechnical, Noise.isContainer(name: rawName, parent: dirName) {
                         // Le dossier figure dans l'index, son contenu non.

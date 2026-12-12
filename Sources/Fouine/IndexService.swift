@@ -45,6 +45,9 @@ final class IndexService {
     /// instantanés Time Machine, et notre propre base (sinon boucle d'événements).
     private lazy var excluded: [String] = makeExcluded()
 
+    /// Volumes exclus montés (Time Machine, choix de l'utilisateur), relevés sur la file d'indexation.
+    private lazy var excludedVolumes: [String] = VolumeExclusion.paths(from: VolumeExclusion.inventory()).skip
+
     private func makeExcluded() -> [String] {
         let always = [
             "/System/Volumes",
@@ -53,7 +56,7 @@ final class IndexService {
             "/Volumes/.timemachine",
             "/Volumes/com.apple.TimeMachine.localsnapshots",
             IndexService.supportDir,
-        ]
+        ] + excludedVolumes
         return includeTechnical ? always : always + Noise.roots
     }
 
@@ -88,6 +91,8 @@ final class IndexService {
             if self.store.meta("indexed") == "1", built == self.includeTechnical {
                 try? self.store.ensureDirIndex()
                 try? self.store.enableTriggers()
+                // Sauvegardes Time Machine ou volumes exclus indexés auparavant : on les retire.
+                if self.applyVolumeExclusions(previous: nil) { return }
                 self.publish(.ready(self.store.countFiles()))
                 self.startWatcher()
             } else {
@@ -96,9 +101,66 @@ final class IndexService {
         }
     }
 
+    /// Volumes montés ou démontés, ou liste des volumes exclus modifiée.
+    func volumesChanged() {
+        queue.async {
+            guard self.store != nil, self.store.meta("indexed") == "1" else {
+                // Pas encore d'index : la liste servira au premier parcours.
+                self.excludedVolumes = VolumeExclusion.paths(from: VolumeExclusion.inventory()).skip
+                self.excluded = self.makeExcluded()
+                return
+            }
+            if self.applyVolumeExclusions(previous: self.excludedVolumes) { return }
+            self.publish(.ready(self.store.countFiles()))
+        }
+    }
+
+    /// Relève les volumes exclus, retire leur contenu de l'index et indexe ceux qui ne le
+    /// sont plus. `previous` : volumes exclus jusqu'ici (`nil` au lancement).
+    /// Vrai si l'index a été reconstruit en entier (l'état « prêt » est alors déjà publié).
+    @discardableResult
+    private func applyVolumeExclusions(previous: [String]?) -> Bool {
+        let (skip, purge) = VolumeExclusion.paths(from: VolumeExclusion.inventory())
+        excludedVolumes = skip
+        excluded = makeExcluded()
+
+        // Sauvegardes repérées dans la base sur des disques aujourd'hui débranchés.
+        let mounted = Set((FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: []) ?? [])
+            .map { norm($0.path) })
+        var targets = Set(purge)
+        for path in store.indexedTimeMachineVolumes() where !mounted.contains(path) { targets.insert(path) }
+        let reincluded = Set(previous ?? []).subtracting(skip).filter { mounted.contains($0) }
+
+        let stale = targets.filter { store.findDir(key: IndexStore.dirKey($0)) != nil }
+        guard !stale.isEmpty || !reincluded.isEmpty else { return false }
+        // Un disque Time Machine HFS+ garde une arborescence complète par sauvegarde : des
+        // dizaines de millions d'entrées. Les supprimer une à une (index plein texte compris)
+        // prendrait bien plus longtemps que de tout relire.
+        if stale.reduce(0, { $0 + store.countTree($1) }) > 300_000 {
+            NSLog("Fouine : volumes exclus volumineux, reconstruction de l'index")
+            fullIndex()
+            return true
+        }
+        publish(.refreshing)
+        store.begin()
+        for path in stale {
+            NSLog("Fouine : volume exclu retiré de l'index : %@", path)
+            store.deleteTree(path)
+            let ns = path as NSString
+            if let dirID = store.findDir(key: IndexStore.dirKey(ns.deletingLastPathComponent)) {
+                store.deleteFile(dir: dirID, name: ns.lastPathComponent)
+            }
+        }
+        for path in reincluded { apply(path, rescan: true) }
+        store.commit()
+        return false
+    }
+
     func reindex() {
         queue.async {
             guard self.store != nil else { return }
+            self.excludedVolumes = VolumeExclusion.paths(from: VolumeExclusion.inventory()).skip
+            self.excluded = self.makeExcluded()
             self.fullIndex()
         }
     }

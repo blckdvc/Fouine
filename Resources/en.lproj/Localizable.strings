@@ -26,6 +26,12 @@
 "Comparaison" = "Comparison";
 "Inclure" = "Include";
 "Affichage" = "Display";
+"Disques exclus de l'index" = "Drives kept out of the index";
+"Aucun" = "None";
+"Aucun disque externe branché" = "No external drive connected";
+"%@ (Time Machine, toujours exclu)" = "%@ (Time Machine, always excluded)";
+"%@ (débranché)" = "%@ (disconnected)";
+"Cochez un disque pour ne pas l'indexer : son contenu est retiré de l'index. Les disques de sauvegarde Time Machine ne sont jamais indexés." = "Check a drive to stop indexing it: its contents are removed from the index. Time Machine backup drives are never indexed.";
 "Noms" = "Names";
 "Contenus" = "Contents";
 "Fichiers et dossiers" = "Files and folders";
