@@ -8,6 +8,8 @@ enum IndexState: Equatable {
     case refreshing
     case ready(Int)
     case failed(String)
+    /// Recherche sans index choisie : rien n'est indexé ni surveillé.
+    case off
 }
 
 /// Construit l'index du disque puis le tient à jour via FSEvents.
@@ -40,6 +42,9 @@ final class IndexService {
     private var lastResync = Date.distantPast
     private var resyncPending = false
     private let resyncInterval: TimeInterval = 600
+    /// Parcours complet en cours, pour pouvoir l'interrompre depuis un autre fil.
+    private let scannerLock = NSLock()
+    private var activeScanner: FastScanner?
 
     /// Dossiers jamais indexés : doublon du volume de données, pseudo-fichiers,
     /// instantanés Time Machine, et notre propre base (sinon boucle d'événements).
@@ -96,6 +101,33 @@ final class IndexService {
         }
     }
 
+    /// Arrête l'indexation et la surveillance du disque (recherche sans index).
+    /// Un parcours complet en cours est interrompu ; l'index inachevé sera refait au prochain départ.
+    func stop() {
+        scannerLock.lock()
+        activeScanner?.cancel()
+        scannerLock.unlock()
+        queue.async {
+            self.watcher?.stop()
+            self.watcher = nil
+            self.store = nil
+            self.started = false
+            self.publish(.off)
+        }
+    }
+
+    /// Efface la base de l'index pour libérer la place. Seulement une fois l'indexation arrêtée.
+    func deleteIndex(completion: @escaping () -> Void) {
+        queue.async {
+            if !self.started {
+                for suffix in ["", "-wal", "-shm"] {
+                    try? FileManager.default.removeItem(atPath: self.dbPath + suffix)
+                }
+            }
+            DispatchQueue.main.async(execute: completion)
+        }
+    }
+
     func reindex() {
         queue.async {
             guard self.store != nil else { return }
@@ -116,6 +148,7 @@ final class IndexService {
     /// que ceux qui diffèrent. La modification du contenu d'un fichier ne change pas la date
     /// de son dossier : elle relève du suivi FSEvents, pas de ce rafraîchissement.
     private func differentialRefresh() {
+        guard store != nil else { return }   // indexation arrêtée entre-temps
         let started = Date()
         publish(.refreshing)
         let dirs = store.allDirs()
@@ -207,10 +240,20 @@ final class IndexService {
                     slots.signal()
                 }
             }
+            scannerLock.lock()
+            activeScanner = scanner
+            scannerLock.unlock()
+            defer {
+                scannerLock.lock()
+                activeScanner = nil
+                scannerLock.unlock()
+            }
             store.begin()
             scanner.run(root: root, rootID: store.ensureDir(root))
             writer.sync {}
             store.commit()
+            // Interrompu par `stop()` : l'index reste marqué inachevé et sera refait au prochain départ.
+            if scanner.isCancelled { return }
             let scanned = Date()
             publish(.indexing(count))
 
@@ -314,6 +357,7 @@ final class IndexService {
     }
 
     private func handle(_ events: [(path: String, flags: UInt32)], lastID: UInt64) {
+        guard store != nil else { return }
         let historyDone = UInt32(kFSEventStreamEventFlagHistoryDone)
         let mustScan = UInt32(kFSEventStreamEventFlagMustScanSubDirs)
         let renamed = UInt32(kFSEventStreamEventFlagItemRenamed)

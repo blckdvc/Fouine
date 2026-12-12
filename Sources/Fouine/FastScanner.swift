@@ -31,6 +31,11 @@ final class FastScanner {
     private let lock = NSLock()
     private var nextDirID: Int64 = 0
     private var localVolumes: [dev_t: Bool] = [:]
+    private var cancelled = false
+
+    /// Abandonne le parcours : les dossiers en attente ne sont plus lus.
+    func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+    var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
 
     // Constantes de <sys/attr.h> et <sys/vnode.h>
     private static let cmnName: UInt32 = 0x0000_0001
@@ -60,7 +65,7 @@ final class FastScanner {
     private func enqueue(path: String, id: Int64, dev: dev_t) {
         pending.enter()
         queue(for: dev).addOperation { [unowned self] in
-            self.scan(path: path, id: id, dev: dev)
+            if !self.isCancelled { self.scan(path: path, id: id, dev: dev) }
             self.pending.leave()
         }
     }

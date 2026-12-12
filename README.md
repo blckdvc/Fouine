@@ -150,6 +150,20 @@ Not indexed: `/System/Volumes` (a duplicate of the data volume), `/dev`, Time Ma
 and network volumes. Unless **Caches and technical folders** is ticked, the system's temporary
 folders (`/private/tmp`, `/private/var/folders`) are left out too.
 
+## Searching without an index
+
+Don't want an index at all? Pick **No index (live scan)** under **Mode** in the sidebar. Fouine
+then stops indexing and watching the disk, and every search walks the chosen location directly,
+like `find`. It is slower, but nothing is stored and nothing runs between searches.
+
+- Type, then press **Return**: each keystroke would otherwise start a new walk of the disk
+- Results appear as they are found, with a running count of folders scanned; **Stop** ends the walk
+- The same criteria and filters apply, for names and for contents
+- Pick a folder or a single volume under **Location** to make it much faster
+- Time Machine backup drives, snapshots and network volumes are skipped (unless you pick a folder
+  on one of them as the location)
+- **Fouine › Delete Index…** frees the space the index took; switching back to **Indexed** rebuilds it
+
 ## Results
 
 - Sortable columns: name, date modified, size, kind, location. Their widths are remembered
@@ -261,6 +275,7 @@ update can be published for the copies already out there.
 | `Sources/Fouine/Watcher.swift` | FSEvents stream |
 | `Sources/Fouine/Noise.swift` | Which folders count as caches and technical folders |
 | `Sources/Fouine/SearchEngine.swift` | Name and content search |
+| `Sources/Fouine/LiveSearch.swift` | Search without an index: walks the disk on each search |
 | `Sources/Fouine/SearchModel.swift`, `ContentView.swift` | The SwiftUI interface |
 | `Sources/Fouine/ResultsTable.swift` | Native results table |
 | `Sources/Fouine/FouineApp.swift` | Window, menus, About, menu bar, Sparkle |

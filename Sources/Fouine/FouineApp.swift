@@ -36,7 +36,11 @@ struct FouineApp: App {
                 Divider()
                 Button("Rafraîchir l'index") { model.refresh() }
                     .keyboardShortcut("r")
+                    .disabled(model.mode == .live)
                 Button("Reconstruire l'index complet") { model.reindex() }
+                    .disabled(model.mode == .live)
+                Button("Supprimer l'index…") { model.deleteIndex() }
+                    .disabled(model.mode != .live)
             }
         }
 
@@ -86,6 +90,7 @@ private struct MenuBarContent: View {
             NSApp.activate(ignoringOtherApps: true)
         }
         Button("Rafraîchir l'index") { model.refresh() }
+            .disabled(model.mode == .live)
         Divider()
         Button("À propos de Fouine") {
             openWindow(id: "about")

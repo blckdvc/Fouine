@@ -150,7 +150,7 @@ enum KindCache {
 }
 
 /// Paquets dont le contenu est masqué par défaut, comme dans le Finder.
-private let packageExtensions = [
+let packageExtensions: Set<String> = [
     "app", "framework", "bundle", "plugin", "kext", "appex", "photoslibrary", "musiclibrary",
     "xcodeproj", "xcworkspace", "pkg", "component", "vst", "vst3", "logicx", "band",
 ]
@@ -390,7 +390,7 @@ final class SearchEngine {
 private let SF_DATALESS_FLAG: UInt32 = 0x4000_0000
 
 /// Vrai si le fichier contient les termes (tous ou au moins un). Lecture par blocs avec recouvrement.
-private func fileContains(path: String, needles: [[UInt8]], fold: Bool, needAll: Bool) -> Bool {
+func fileContains(path: String, needles: [[UInt8]], fold: Bool, needAll: Bool) -> Bool {
     let fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW)
     guard fd >= 0 else { return false }
     defer { close(fd) }
