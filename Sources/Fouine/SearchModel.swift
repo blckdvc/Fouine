@@ -36,6 +36,9 @@ final class SearchModel: ObservableObject {
     @Published var highlightTokens: [String] = []
     @Published var searching = false
     @Published var searchInfo = ""
+    /// Compte rendu du dernier rafraîchissement demandé, affiché quelques secondes.
+    @Published private(set) var refreshNote = ""
+    private var refreshNoteTimer: Timer?
     @Published var indexState = IndexState.waiting
     @Published var needsFullDiskAccess = false
     /// Facteur de zoom de l'interface (⌘+, ⌘-, ⌘0), mémorisé d'un lancement à l'autre.
@@ -84,11 +87,7 @@ final class SearchModel: ObservableObject {
             }
         }
         service.onRefreshed = { [weak self] seconds, changed in
-            MainActor.assumeIsolated {
-                self?.searchInfo = L("Index rafraîchi en %@ s — %@ dossiers modifiés",
-                                     seconds.formatted(.number.precision(.fractionLength(1))),
-                                     changed.formatted())
-            }
+            MainActor.assumeIsolated { self?.refreshed(seconds: seconds, changed: changed) }
         }
         refreshVolumes()
         loadExclusionVolumes()
@@ -150,8 +149,41 @@ final class SearchModel: ObservableObject {
     /// Reconstruction complète (secours).
     func reindex() { service.reindex() }
 
+    var indexIsReady: Bool {
+        if case .ready = indexState { return true }
+        return false
+    }
+
     /// Rafraîchissement différentiel : ne relit que les dossiers modifiés.
-    func refresh() { service.refresh() }
+    /// Toujours une réponse visible, même quand l'index n'est pas encore prêt.
+    func refresh() {
+        guard indexIsReady else {
+            showRefreshNote(L("L'index n'est pas encore prêt : réessayez à la fin de l'indexation"))
+            return
+        }
+        // Affiché tout de suite : la vérification peut être trop brève pour voir l'état « en cours ».
+        showRefreshNote(L("Vérification des changements…"), autoClear: false)
+        service.refresh()
+    }
+
+    private func refreshed(seconds: Double, changed: Int) {
+        let duration = seconds.formatted(.number.precision(.fractionLength(1)))
+        showRefreshNote(changed == 0
+            ? L("Index à jour — aucun changement trouvé (%@ s)", duration)
+            : L("Index rafraîchi en %@ s — %@ dossiers modifiés", duration, changed.formatted()))
+        // Les résultats affichés reflètent l'index rafraîchi.
+        if changed > 0, target == .name, !query.isEmpty { runNameSearch() }
+    }
+
+    private func showRefreshNote(_ text: String, autoClear: Bool = true) {
+        refreshNote = text
+        refreshNoteTimer?.invalidate()
+        refreshNoteTimer = nil
+        guard autoClear else { return }
+        refreshNoteTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshNote = "" }
+        }
+    }
 
     // MARK: Recherche
 

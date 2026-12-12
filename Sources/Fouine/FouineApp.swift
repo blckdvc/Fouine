@@ -86,6 +86,12 @@ private struct MenuBarContent: View {
             NSApp.activate(ignoringOtherApps: true)
         }
         Button("Rafraîchir l'index") { model.refresh() }
+        // Fenêtre fermée, c'est le seul retour visible d'un rafraîchissement.
+        if !model.refreshNote.isEmpty {
+            Text(model.refreshNote)
+        } else if model.indexState == .refreshing {
+            Text("Vérification des changements…")
+        }
         Divider()
         Button("À propos de Fouine") {
             openWindow(id: "about")

@@ -112,6 +112,8 @@
 "Rafraîchir l'index (dossiers modifiés seulement)" = "Refresh the index (changed folders only)";
 "Vérification des changements…" = "Checking for changes…";
 "Index rafraîchi en %@ s — %@ dossiers modifiés" = "Index refreshed in %1$@ s — %2$@ folders changed";
+"Index à jour — aucun changement trouvé (%@ s)" = "Index is up to date — no changes found (%@ s)";
+"L'index n'est pas encore prêt : réessayez à la fin de l'indexation" = "The index isn't ready yet: try again once indexing finishes";
 
 /* Barre de menus */
 "Ouvrir Fouine" = "Open Fouine";
