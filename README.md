@@ -238,6 +238,22 @@ keychain, writes `appcast.xml`, tags, pushes and creates the GitHub release. Ins
 find the new version by themselves. The private key never leaves the keychain: without it, no
 update can be published for the copies already out there.
 
+### Automatic releases
+
+`.github/workflows/release.yml` does the same on a GitHub macOS runner after every merge to `main`
+that touches the app (`Sources/`, `Resources/`, `Package.*`, `build.sh`), bumping the patch number
+of the latest tag. It can also be started by hand from the Actions tab, with an optional version.
+It needs three repository secrets, and skips the release with a warning while they are missing:
+
+| Secret | What it holds |
+| --- | --- |
+| `SIGNING_CERT_P12` | base64 of the code-signing certificate and its private key, exported as `.p12` |
+| `SIGNING_CERT_PASSWORD` | the password chosen for that `.p12` |
+| `SPARKLE_ED_PRIVATE_KEY` | the Sparkle EdDSA private key, from `generate_keys -x` |
+
+Use the same certificate as for local builds: macOS ties Full Disk Access to it, so a different
+one would make users grant access again after the update.
+
 ## Known limits
 
 - Content search ignores case for unaccented letters only, and has no index: across a whole disk

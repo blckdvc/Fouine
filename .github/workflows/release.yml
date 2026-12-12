@@ -1,0 +1,160 @@
+# Publishes a new Fouine release after each merge to main (or on demand), exactly like
+# ./release.sh does on a Mac: bump the version, build and sign the app, sign the zip with
+# the Sparkle key, write appcast.xml, tag, push and create the GitHub release. Installed
+# copies then pick the new version up through Sparkle's automatic updates.
+#
+# Required repository secrets (Settings > Secrets and variables > Actions):
+#   SIGNING_CERT_P12           base64 of the .p12 export of the code-signing certificate + key
+#   SIGNING_CERT_PASSWORD      password chosen when exporting that .p12
+#   SPARKLE_ED_PRIVATE_KEY     output of `generate_keys -x` (the EdDSA private key)
+# Without them the workflow skips the release with a warning instead of failing.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Sources/**"
+      - "Resources/**"
+      - "Package.swift"
+      - "Package.resolved"
+      - "build.sh"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish (e.g. 0.2.0). Empty = bump the patch number of the latest tag."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      DEPOT: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check secrets
+        id: secrets
+        env:
+          P12: ${{ secrets.SIGNING_CERT_P12 }}
+          ED: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          if [ -z "$P12" ] || [ -z "$ED" ]; then
+            echo "::warning::SIGNING_CERT_P12 or SPARKLE_ED_PRIVATE_KEY is missing: no release published."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.secrets.outputs.ok == 'true'
+        with:
+          ref: main
+          fetch-depth: 0 # CFBundleVersion is the commit count
+
+      - name: Pick the newest Xcode
+        if: steps.secrets.outputs.ok == 'true'
+        run: |
+          XCODE="$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)"
+          [ -n "$XCODE" ] && sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+          swift --version
+
+      - name: Work out the version
+        if: steps.secrets.outputs.ok == 'true'
+        id: version
+        env:
+          INPUT: ${{ github.event.inputs.version }}
+        run: |
+          if [ -n "$INPUT" ]; then
+            VERSION="${INPUT#v}"
+          else
+            LAST="$(git tag --list 'v*' --sort=-v:refname | head -1)"
+            LAST="${LAST#v}"; LAST="${LAST:-0.0.0}"
+            IFS=. read -r MAJ MIN PAT <<< "$LAST"
+            VERSION="$MAJ.$MIN.$((PAT + 1))"
+          fi
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::Tag v$VERSION already exists."; exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Publishing $VERSION"
+
+      - name: Import the signing certificate
+        if: steps.secrets.outputs.ok == 'true'
+        id: cert
+        env:
+          P12: ${{ secrets.SIGNING_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/fouine.keychain-db"
+          KC_PASS="$(uuidgen)"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          # The SHA-1 of the identity works for self-signed certificates too (no trust needed).
+          HASH="$(security find-identity -p codesigning "$KEYCHAIN" | awk '/^ *1\)/ {print $2; exit}')"
+          [ -n "$HASH" ] || { echo "::error::No code-signing identity in the .p12."; exit 1; }
+          security find-identity -p codesigning "$KEYCHAIN"
+          echo "identity=$HASH" >> "$GITHUB_OUTPUT"
+          echo "keychain=$KEYCHAIN" >> "$GITHUB_OUTPUT"
+
+      - name: Set the version and build
+        if: steps.secrets.outputs.ok == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          IDENTITE: ${{ steps.cert.outputs.identity }}
+        run: |
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" Resources/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(git rev-list --count HEAD)" Resources/Info.plist
+          ./build.sh
+          codesign --verify --deep --strict --verbose=2 build/Fouine.app
+
+      - name: Zip and write the appcast
+        if: steps.secrets.outputs.ok == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          rm -rf dist && mkdir dist
+          ditto -c -k --sequesterRsrc --keepParent build/Fouine.app "dist/Fouine-$VERSION.zip"
+          printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | \
+            .build/artifacts/sparkle/Sparkle/bin/generate_appcast --ed-key-file - dist \
+              --download-url-prefix "https://github.com/$DEPOT/releases/download/v$VERSION/"
+          grep -q 'sparkle:edSignature=' dist/appcast.xml || { echo "::error::appcast.xml is not signed."; exit 1; }
+          cat dist/appcast.xml
+
+      - name: Commit, tag and publish
+        if: steps.secrets.outputs.ok == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git diff --quiet || git commit -am "Release $VERSION"
+          git tag "v$VERSION"
+          git push origin "v$VERSION"
+          # Pushes made with the workflow token do not start this workflow again.
+          for i in 1 2 3; do
+            git push origin HEAD:main && break
+            git pull --rebase origin main
+          done
+          gh release create "v$VERSION" "dist/Fouine-$VERSION.zip" dist/appcast.xml \
+            --repo "$DEPOT" --title "Fouine $VERSION" --generate-notes
+
+      - name: Remove the keychain
+        if: always() && steps.cert.outputs.keychain != ''
+        run: security delete-keychain "${{ steps.cert.outputs.keychain }}"
